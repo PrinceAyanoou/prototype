@@ -1,0 +1,361 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// Enumérations
+enum Role {
+  CREATOR
+  ADMIN
+  PROFESSOR
+  PARENT
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum PaymentStatus {
+  PENDING
+  PARTIAL
+  PAID
+}
+
+// Modèle École (Académie)
+model School {
+  id                String    @id @default(cuid())
+  schoolCode        String    @unique // Code d'identification unique alphanumérique
+  name              String
+  poBox             String?   @map("po_box")
+  city              String
+  founderName       String    @map("founder_name")
+  email             String    @unique
+  phone             String
+  description       String?   @db.Text
+  photoUrl          String?   @map("photo_url")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  users             User[]
+  classes           Class[]
+  classrooms        Classroom[]
+  announcements     Announcement[]
+  subjects          Subject[]
+
+  @@map("schools")
+}
+
+// Modèle Utilisateur (Créateur, Admin, Professeur, Parent)
+model User {
+  id                String    @id @default(cuid())
+  schoolId          String    @map("school_id")
+  email             String
+  password          String
+  role              Role
+  firstName         String    @map("first_name")
+  lastName          String    @map("last_name")
+  gender            Gender
+  npi               String?   // Numéro de Pièce d'Identité
+  dateOfBirth       DateTime? @map("date_of_birth")
+  placeOfBirth      String?   @map("place_of_birth")
+  phone             String?
+  residence         String?   // Lieu de résidence
+  diploma           String?   // Pour professeurs et admins
+  position          String?   // Poste pour les admins
+  profession        String?   // Pour les parents
+  photoUrl          String?   @map("photo_url")
+  schedule          String?   // Emploi du temps textuel pour les profs
+  isActive          Boolean   @default(true) @map("is_active")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  school            School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  
+  // Pour les professeurs
+  teachingSubjects  TeacherSubject[]
+  schedules         Schedule[]
+  grades            Grade[]
+  absenceReports    Absence[] @relation("ReportedByTeacher")
+  
+  // Pour les parents
+  students          Student[] @relation("ParentToStudent")
+  
+  // Pour les admins et créateurs
+  adminActions      AdminAction[]
+
+  @@unique([schoolId, email])
+  @@map("users")
+}
+
+// Modèle Matière
+model Subject {
+  id                String    @id @default(cuid())
+  schoolId          String    @map("school_id")
+  name              String
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  school            School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  teacherSubjects   TeacherSubject[]
+  classroomSubjects ClassroomSubject[]
+  grades            Grade[]
+
+  @@unique([schoolId, name])
+  @@map("subjects")
+}
+
+// Table de liaison Professeur-Matière
+model TeacherSubject {
+  id                String    @id @default(cuid())
+  teacherId         String    @map("teacher_id")
+  subjectId         String    @map("subject_id")
+
+  // Relations
+  teacher           User      @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  subject           Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([teacherId, subjectId])
+  @@map("teacher_subjects")
+}
+
+// Modèle Classe (ex: Terminale, Première, etc.)
+model Class {
+  id                String    @id @default(cuid())
+  schoolId          String    @map("school_id")
+  name              String    // ex: Terminale, Première
+  
+  // Scolarité
+  tuitionAmount     Decimal   @map("tuition_amount") @db.Decimal(10, 2)
+  installments      Int       // Nombre de tranches
+  
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  school            School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  classrooms        Classroom[]
+  paymentDeadlines  PaymentDeadline[]
+  evaluationMethods EvaluationMethod[]
+
+  @@unique([schoolId, name])
+  @@map("classes")
+}
+
+// Échéances de paiement pour chaque tranche
+model PaymentDeadline {
+  id                String    @id @default(cuid())
+  classId           String    @map("class_id")
+  installmentNumber Int       @map("installment_number")
+  deadline          DateTime
+  amount            Decimal   @db.Decimal(10, 2)
+
+  // Relations
+  class             Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@unique([classId, installmentNumber])
+  @@map("payment_deadlines")
+}
+
+// Méthodes d'évaluation (Interrogation 1, Devoir 1, etc.)
+model EvaluationMethod {
+  id                String    @id @default(cuid())
+  classId           String    @map("class_id")
+  name              String    // ex: Interrogation 1, Devoir 1
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  class             Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
+  grades            Grade[]
+
+  @@unique([classId, name])
+  @@map("evaluation_methods")
+}
+
+// Modèle Salle (variante de classe, ex: Terminale-B1)
+model Classroom {
+  id                String    @id @default(cuid())
+  schoolId          String    @map("school_id")
+  classId           String    @map("class_id")
+  option            String    // ex: B1, C, D
+  name              String    @unique // Terminale-B1 (composé)
+  academicYear      String    @map("academic_year") // ex: 2025-2026
+  maxStudents       Int?      @map("max_students")
+  mainTeacherId     String?   @map("main_teacher_id") // Professeur principal
+  
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  school            School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  class             Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
+  students          Student[]
+  classroomSubjects ClassroomSubject[]
+  schedules         Schedule[]
+  absences          Absence[]
+
+  @@map("classrooms")
+}
+
+// Matières par salle avec coefficient et professeur
+model ClassroomSubject {
+  id                String    @id @default(cuid())
+  classroomId       String    @map("classroom_id")
+  subjectId         String    @map("subject_id")
+  teacherId         String    @map("teacher_id")
+  coefficient       Decimal   @db.Decimal(5, 2)
+
+  // Relations
+  classroom         Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  subject           Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([classroomId, subjectId, teacherId])
+  @@map("classroom_subjects")
+}
+
+// Modèle Élève
+model Student {
+  id                String    @id @default(cuid())
+  classroomId       String    @map("classroom_id")
+  parentId          String    @map("parent_id")
+  
+  firstName         String    @map("first_name")
+  lastName          String    @map("last_name")
+  gender            Gender
+  npi               String?
+  dateOfBirth       DateTime  @map("date_of_birth")
+  placeOfBirth      String    @map("place_of_birth")
+  residence         String    // Quartier de résidence
+  
+  // Email et mot de passe pour l'accès parent
+  email             String    @unique
+  password          String    @default("0000")
+  
+  isActive          Boolean   @default(true) @map("is_active")
+  enrollmentDate    DateTime  @default(now()) @map("enrollment_date")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  classroom         Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  parent            User      @relation("ParentToStudent", fields: [parentId], references: [id], onDelete: Cascade)
+  grades            Grade[]
+  absences          Absence[]
+  payments          Payment[]
+
+  @@map("students")
+}
+
+// Modèle Notes
+model Grade {
+  id                String    @id @default(cuid())
+  studentId         String    @map("student_id")
+  subjectId         String    @map("subject_id")
+  teacherId         String    @map("teacher_id")
+  evaluationId      String    @map("evaluation_id")
+  score             Decimal   @db.Decimal(5, 2)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  student           Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  teacher           User      @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  subject           Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  evaluationMethod  EvaluationMethod @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+
+  @@map("grades")
+}
+
+// Modèle Absences
+model Absence {
+  id                String    @id @default(cuid())
+  studentId         String    @map("student_id")
+  classroomId       String    @map("classroom_id")
+  reportedById      String    @map("reported_by_id")
+  date              DateTime
+  reason            String?   @db.Text
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  student           Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classroom         Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  reportedBy        User      @relation("ReportedByTeacher", fields: [reportedById], references: [id], onDelete: Cascade)
+
+  @@map("absences")
+}
+
+// Modèle Emploi du temps
+model Schedule {
+  id                String    @id @default(cuid())
+  classroomId       String    @map("classroom_id")
+  teacherId         String    @map("teacher_id")
+  subjectId         String    @map("subject_id")
+  dayOfWeek         Int       @map("day_of_week") // 1=Lundi, 7=Dimanche
+  startTime         String    @map("start_time") // Format HH:mm
+  endTime           String    @map("end_time")   // Format HH:mm
+  
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  classroom         Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  teacher           User      @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@map("schedules")
+}
+
+// Modèle Paiements
+model Payment {
+  id                String    @id @default(cuid())
+  studentId         String    @map("student_id")
+  installmentNumber Int       @map("installment_number")
+  amount            Decimal   @db.Decimal(10, 2)
+  paymentDate       DateTime  @map("payment_date") @default(now())
+  status            PaymentStatus @default(PENDING)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  student           Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
+
+// Modèle Communiqués
+model Announcement {
+  id                String    @id @default(cuid())
+  schoolId          String    @map("school_id")
+  title             String
+  content           String    @db.Text
+  targetRoles       String    @map("target_roles") // JSON array des rôles cibles
+  createdAt         DateTime  @default(now()) @map("created_at")
+  expiresAt         DateTime  @map("expires_at") // Automatiquement 30j après création
+
+  // Relations
+  school            School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@map("announcements")
+}
+
+// Modèle Actions Admin (historique)
+model AdminAction {
+  id                String    @id @default(cuid())
+  userId            String    @map("user_id")
+  action            String    // Description de l'action
+  entityType        String    @map("entity_type") // Type d'entité affectée
+  entityId          String?   @map("entity_id") // ID de l'entité affectée
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("admin_actions")
+}
